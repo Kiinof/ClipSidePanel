@@ -38,5 +38,3 @@ dotnet publish ClipSidePanel.csproj -c Release -r win-x64 --self-contained true 
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
   -p:EnableCompressionInSingleFile=true -o publish/win-x64
 ```
-
-Vous pouvez aussi télécharger directement `ClipSidePanel.exe` depuis l'onglet **Releases** de ce dépôt.
