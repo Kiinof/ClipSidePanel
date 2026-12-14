@@ -1,0 +1,560 @@
+<Window x:Class="ClipSidePanel.UI.SidePanelWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="clr-namespace:ClipSidePanel.Models"
+        Title="ClipSidePanel"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        Width="368"
+        Height="720"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif"
+        Deactivated="Window_Deactivated"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <!-- Outer container clips the horizontal slide cleanly at the monitor's right edge -->
+    <Grid ClipToBounds="True" Background="Transparent">
+        <Grid x:Name="SlideContainer"
+              Margin="20,16,8,16"
+              MouseEnter="PanelRoot_MouseEnter"
+              MouseLeave="PanelRoot_MouseLeave">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="SlideTransform" X="368" />
+            </Grid.RenderTransform>
+
+            <!-- Main 340px Dark Side Panel -->
+            <Border x:Name="PanelRoot"
+                    Width="340"
+                    Background="{StaticResource PanelBackgroundBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22"
+                                      ShadowDepth="0"
+                                      Direction="180"
+                                      Opacity="0.55"
+                                      Color="#000000"
+                                      RenderingBias="Performance" />
+                </Border.Effect>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- HEADER -->
+                    <Border Grid.Row="0"
+                            Background="Transparent"
+                            Padding="14,12,14,10"
+                            BorderBrush="#27272A"
+                            BorderThickness="0,0,0,1"
+                            MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                        <StackPanel>
+                            <!-- Top bar: Brand + Pin Panel + Clear History -->
+                            <Grid Margin="0,0,0,10" Background="Transparent">
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPanelPinned}" Value="True">
+                                                <Setter Property="Cursor" Value="SizeAll" />
+                                                <Setter Property="ToolTip" Value="Glisser pour déplacer la fenêtre" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <!-- Subtle 6-dot drag grip visible when pinned -->
+                                    <UniformGrid Columns="2"
+                                                 Rows="3"
+                                                 Width="7"
+                                                 Height="11"
+                                                 Margin="0,0,7,0"
+                                                 VerticalAlignment="Center"
+                                                 Visibility="{Binding IsPanelPinned, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                        <Ellipse Width="2" Height="2" Fill="{StaticResource TextMutedBrush}" />
+                                    </UniformGrid>
+
+                                    <Border Width="22"
+                                            Height="22"
+                                            CornerRadius="6"
+                                            Background="#252538"
+                                            BorderBrush="#3C3E6E"
+                                            BorderThickness="1"
+                                            Margin="0,0,8,0">
+                                        <Path Data="{StaticResource ClipboardIconGeometry}"
+                                              Fill="{StaticResource AccentHoverBrush}"
+                                              Stretch="Uniform"
+                                              Width="12"
+                                              Height="12" />
+                                    </Border>
+                                    <TextBlock Text="Presse-papiers"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <!-- Pin Panel Toggle Button -->
+                                    <ToggleButton x:Name="PinPanelButton"
+                                                  Style="{StaticResource HeaderPinToggleButtonStyle}"
+                                                  IsChecked="{Binding IsPanelPinned, Mode=TwoWay}"
+                                                  ToolTip="Épingler le panneau (garder ouvert et déplaçable)"
+                                                  Margin="0,0,6,0">
+                                        <Path Data="{StaticResource PinIconGeometry}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                              Stretch="Uniform"
+                                              Width="13"
+                                              Height="13" />
+                                    </ToggleButton>
+
+                                    <!-- Clear Unpinned History Button -->
+                                    <Button x:Name="ClearHistoryButton"
+                                            Style="{StaticResource HeaderDangerIconButtonStyle}"
+                                            Command="{Binding ClearHistoryCommand}"
+                                            ToolTip="Effacer l'historique (préserve les éléments épinglés)">
+                                        <Path Data="{StaticResource TrashIconGeometry}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Stretch="Uniform"
+                                              Width="13"
+                                              Height="13" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Instant Search Input -->
+                            <Border Background="{StaticResource SurfaceInputBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Height="34">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="30" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Path Grid.Column="0"
+                                          Data="{StaticResource SearchIconGeometry}"
+                                          Fill="{StaticResource TextMutedBrush}"
+                                          Stretch="Uniform"
+                                          Width="13"
+                                          Height="13"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Rechercher dans l'historique..."
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   FontSize="12.5"
+                                                   VerticalAlignment="Center"
+                                                   IsHitTestVisible="False"
+                                                   Visibility="{Binding SearchQuery, Converter={StaticResource StringNotEmptyToVisibilityConverter}, ConverterParameter=Invert}" />
+
+                                        <TextBox x:Name="SearchBox"
+                                                 Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 CaretBrush="{StaticResource AccentHoverBrush}"
+                                                 SelectionBrush="{StaticResource AccentBrush}"
+                                                 FontSize="12.5"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="0,0,4,0"
+                                                 PreviewMouseLeftButtonDown="SearchBox_PreviewMouseLeftButtonDown"
+                                                 LostKeyboardFocus="SearchBox_LostKeyboardFocus" />
+                                    </Grid>
+
+                                    <Button Grid.Column="2"
+                                            Width="24"
+                                            Height="24"
+                                            Margin="0,0,5,0"
+                                            Style="{StaticResource HeaderIconButtonStyle}"
+                                            Command="{Binding ClearSearchCommand}"
+                                            ToolTip="Effacer la recherche"
+                                            Visibility="{Binding SearchQuery, Converter={StaticResource StringNotEmptyToVisibilityConverter}}">
+                                        <Path Data="{StaticResource CloseIconGeometry}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Stretch="Uniform"
+                                              Width="9"
+                                              Height="9" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- PAUSED CAPTURE BANNER -->
+                    <Border Grid.Row="1"
+                            Margin="12,10,12,0"
+                            Padding="10,7"
+                            Background="{StaticResource WarningBgBrush}"
+                            BorderBrush="{StaticResource WarningBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Visibility="{Binding IsCapturePaused, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0"
+                                       Text="Capture du presse-papiers en pause"
+                                       Foreground="{StaticResource WarningTextBrush}"
+                                       FontSize="11.5"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center" />
+
+                            <Button Grid.Column="1"
+                                    Content="Reprendre"
+                                    Command="{Binding ResumeCaptureCommand}"
+                                    Foreground="#FEF3C7"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold"
+                                    Cursor="Hand"
+                                    Focusable="False"
+                                    Padding="6,2" />
+                        </Grid>
+                    </Border>
+
+                    <!-- HISTORY LIST (Virtualized) & EMPTY STATE -->
+                    <Grid Grid.Row="2">
+                        <ItemsControl x:Name="HistoryItemsControl"
+                                      ItemsSource="{Binding FilteredItems}"
+                                      Focusable="False"
+                                      ScrollViewer.CanContentScroll="True"
+                                      VirtualizingPanel.IsVirtualizing="True"
+                                      VirtualizingPanel.VirtualizationMode="Recycling"
+                                      VirtualizingPanel.ScrollUnit="Pixel">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.Template>
+                                <ControlTemplate TargetType="ItemsControl">
+                                    <ScrollViewer Style="{StaticResource DarkScrollViewerStyle}"
+                                                  CanContentScroll="True"
+                                                  Padding="12,10,8,4">
+                                        <ItemsPresenter />
+                                    </ScrollViewer>
+                                </ControlTemplate>
+                            </ItemsControl.Template>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type models:ClipItemViewModel}">
+                                    <Border x:Name="CardBorder"
+                                            BorderBrush="{Binding IsPinned, Converter={StaticResource PinnedToBorderBrushConverter}}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="11,9,11,10"
+                                            Margin="0,0,4,8"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="Card_MouseLeftButtonUp">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{StaticResource CardBackgroundBrush}" />
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <!-- Card Metadata Row: Badge + Pinned Glyph + Timestamp / Hover Buttons -->
+                                            <Grid Grid.Row="0" Margin="0,0,0,7" MinHeight="24">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Content Type Badge + Pinned Indicator -->
+                                                <StackPanel Grid.Column="0"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Center">
+                                                    <Border CornerRadius="5"
+                                                            Padding="7,2"
+                                                            Background="{Binding ContentType, Converter={StaticResource ClipTypeToBadgeBackgroundConverter}}">
+                                                        <TextBlock Text="{Binding TypeBadgeLabel}"
+                                                                   Foreground="{Binding ContentType, Converter={StaticResource ClipTypeToBadgeForegroundConverter}}"
+                                                                   FontSize="10.5"
+                                                                   FontWeight="SemiBold" />
+                                                    </Border>
+
+                                                    <!-- Permanent subtle pin indicator when pinned -->
+                                                    <Path x:Name="PinnedIndicatorIcon"
+                                                          Data="{StaticResource PinIconGeometry}"
+                                                          Fill="{StaticResource AccentHoverBrush}"
+                                                          Stretch="Uniform"
+                                                          Width="11"
+                                                          Height="11"
+                                                          Margin="6,0,0,0"
+                                                          VerticalAlignment="Center"
+                                                          Visibility="{Binding IsPinned, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                                    <!-- Subtle dimensions label for images -->
+                                                    <TextBlock Text="{Binding ImageDimensionsLabel}"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               FontSize="10.5"
+                                                               Margin="6,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                </StackPanel>
+
+                                                <!-- Relative Timestamp (fades out on hover so action buttons occupy same slot cleanly) -->
+                                                <TextBlock x:Name="TimestampText"
+                                                           Grid.Column="2"
+                                                           Text="{Binding RelativeTime}"
+                                                           Foreground="{StaticResource TextMutedBrush}"
+                                                           FontSize="11"
+                                                           VerticalAlignment="Center" />
+
+                                                    <!-- Hover Action Buttons: Reveal/Hide (secrets), Pin & Delete -->
+                                                    <StackPanel x:Name="HoverActions"
+                                                                Grid.Column="2"
+                                                                Orientation="Horizontal"
+                                                                VerticalAlignment="Center">
+                                                        <StackPanel.Style>
+                                                            <Style TargetType="StackPanel">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </Style>
+                                                        </StackPanel.Style>
+
+                                                        <Button x:Name="CardRevealButton"
+                                                                Command="{Binding DataContext.ToggleRevealSecretCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                Visibility="{Binding IsSensitive, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                Margin="0,0,5,0">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource CardActionButtonStyle}">
+                                                                    <Setter Property="ToolTip" Value="Afficher / Masquer le secret" />
+                                                                </Style>
+                                                            </Button.Style>
+                                                            <Path Data="{StaticResource EyeIconGeometry}"
+                                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  Stretch="Uniform"
+                                                                  Width="12"
+                                                                  Height="12" />
+                                                        </Button>
+
+                                                        <Button x:Name="CardPinButton"
+                                                                Command="{Binding DataContext.ToggleItemPinCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                Margin="0,0,5,0">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource CardActionButtonStyle}">
+                                                                    <Setter Property="ToolTip" Value="Épingler en haut de la liste" />
+                                                                </Style>
+                                                            </Button.Style>
+                                                            <Path x:Name="CardPinIcon"
+                                                                  Data="{StaticResource PinIconGeometry}"
+                                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  Stretch="Uniform"
+                                                                  Width="11"
+                                                                  Height="11" />
+                                                        </Button>
+
+                                                        <Button Style="{StaticResource CardDeleteActionButtonStyle}"
+                                                                Command="{Binding DataContext.DeleteItemCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip="Supprimer cet élément">
+                                                            <Path Data="{StaticResource TrashIconGeometry}"
+                                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  Stretch="Uniform"
+                                                                  Width="11"
+                                                                  Height="11" />
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <!-- Discord-style ||SPOILER|| Black Block for Masked Passwords -->
+                                                <Border x:Name="SpoilerBlock"
+                                                        Grid.Row="1"
+                                                        Height="32"
+                                                        CornerRadius="6"
+                                                        BorderThickness="1"
+                                                        BorderBrush="#1F1F23"
+                                                        Cursor="Hand"
+                                                        ToolTip="Cliquer pour révéler le mot de passe (cliquer la carte autour pour coller)"
+                                                        Visibility="{Binding IsMaskedSpoiler, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                        MouseLeftButtonUp="SpoilerBlock_MouseLeftButtonUp">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="#09090B" />
+                                                            <Style.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter Property="Background" Value="#141418" />
+                                                                    <Setter Property="BorderBrush" Value="#3F3F46" />
+                                                                </Trigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                </Border>
+
+                                                <!-- Text / Link / Revealed Secret 3-Line Preview -->
+                                                <TextBlock Grid.Row="1"
+                                                           Text="{Binding TextPreview}"
+                                                           Foreground="{Binding ContentType, Converter={StaticResource ClipTypeToTextBrushConverter}}"
+                                                           FontSize="12.5"
+                                                           LineHeight="18"
+                                                           LineStackingStrategy="BlockLineHeight"
+                                                           MaxHeight="54"
+                                                           TextWrapping="Wrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding ShowTextPreview, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                            <!-- Image Thumbnail Preview (no VisualBrush offscreen GPU surface) -->
+                                            <Border Grid.Row="1"
+                                                    Background="#18181B"
+                                                    BorderBrush="#36363D"
+                                                    BorderThickness="1"
+                                                    CornerRadius="7"
+                                                    ClipToBounds="True"
+                                                    MaxHeight="124"
+                                                    Padding="3"
+                                                    Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <Image Source="{Binding Thumbnail}"
+                                                       Stretch="Uniform"
+                                                       MaxHeight="116"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="CardBorder" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="CardBorder" Property="Background" Value="{StaticResource CardHoverBackgroundBrush}" />
+                                            <Setter TargetName="TimestampText" Property="Opacity" Value="0" />
+                                            <Setter TargetName="HoverActions" Property="Visibility" Value="Visible" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                            <Setter TargetName="CardPinButton" Property="ToolTip" Value="Désépingler" />
+                                            <Setter TargetName="CardPinButton" Property="Foreground" Value="{StaticResource AccentHoverBrush}" />
+                                            <Setter TargetName="CardPinButton" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Empty State Overlay -->
+                        <StackPanel VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Margin="28,0"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding IsFilteredEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <Border Width="42"
+                                    Height="42"
+                                    CornerRadius="12"
+                                    Background="{StaticResource CardBackgroundBrush}"
+                                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,0,0,12">
+                                <Path Data="{StaticResource ClipboardIconGeometry}"
+                                      Fill="{StaticResource TextMutedBrush}"
+                                      Stretch="Uniform"
+                                      Width="18"
+                                      Height="18" />
+                            </Border>
+
+                            <!-- Empty because of search -->
+                            <StackPanel Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="Aucun résultat"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Aucun élément ne correspond à votre filtre."
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           FontSize="12"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <!-- Empty history -->
+                            <StackPanel Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Invert}">
+                                <TextBlock Text="Historique vide"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Copiez du texte, un lien ou une image (Ctrl+C) pour le retrouver ici."
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           FontSize="12"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- FOOTER -->
+                    <Border Grid.Row="3"
+                            Padding="14,7"
+                            BorderBrush="#27272A"
+                            BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding StatusSummary}"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       FontSize="11"
+                                       VerticalAlignment="Center" />
+
+                            <Border Grid.Column="1"
+                                    Background="#232327"
+                                    BorderBrush="#34343C"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="5,1.5">
+                                <TextBlock Text="Ctrl+Shift+V"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="10"
+                                           FontWeight="Medium" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
