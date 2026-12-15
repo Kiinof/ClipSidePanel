@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:ClipSidePanel.Models"
         Title="ClipSidePanel"
+        Icon="pack://application:,,,/Assets/ClipSidePanel.ico"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
