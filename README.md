@@ -2,6 +2,10 @@
 
 Application desktop Windows moderne et ultra-légère en **C# / WPF (.NET 8)** agissant comme un gestionnaire de presse-papiers multi-entrées avec panneau latéral sombre rétractable.
 
+## Téléchargement direct
+
+- **[Télécharger ClipSidePanel.exe (Windows x64 autonome)](https://github.com/kinof86/ClipSidePanel/raw/main/releases/ClipSidePanel.exe)** — Fichier unique avec le runtime .NET 8 inclus, prêt à lancer sans installation.
+
 ## Fonctionnalités
 
 - **Écoute native zéro-CPU** : capture instantanée du texte, des liens et des images (`PNG` / `BitmapSource`) via Win32 `AddClipboardFormatListener` (aucun timer en boucle) avec prévention des boucles via `GetClipboardSequenceNumber` et déduplication automatique.
