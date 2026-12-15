@@ -4,7 +4,7 @@ Application desktop Windows moderne et ultra-légère en **C# / WPF (.NET 8)** a
 
 ## Téléchargement direct
 
-- **[Télécharger ClipSidePanel.exe (Windows x64 autonome)](https://github.com/kinof86/ClipSidePanel/raw/main/releases/ClipSidePanel.exe)** — Fichier unique avec le runtime .NET 8 inclus, prêt à lancer sans installation.
+- **[Télécharger ClipSidePanel.exe (Windows x64 autonome)](https://github.com/Kiinof/ClipSidePanel/raw/main/releases/ClipSidePanel.exe)** — Fichier unique avec le runtime .NET 8 inclus, prêt à lancer sans installation.
 
 ## Fonctionnalités
 
