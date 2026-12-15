@@ -6,8 +6,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/ClipSidePanel.ico</ApplicationIcon>
@@ -18,10 +16,20 @@
     <Description>Gestionnaire de presse-papiers Windows moderne avec panneau latéral rétractable.</Description>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+
+    <!-- Ultra-low-memory .NET 8 GC tuning (Workstation + DATAS + no VM retention) -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
   </PropertyGroup>
 
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="Assets/ClipSidePanel.ico" />
+    <Resource Include="Assets/ClipSidePanelPaused.ico" />
   </ItemGroup>
 
 </Project>

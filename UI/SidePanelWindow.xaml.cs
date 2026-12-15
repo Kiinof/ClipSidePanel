@@ -30,6 +30,7 @@ public partial class SidePanelWindow : Window
     private readonly SidePanelViewModel _viewModel;
     private readonly ScreenPositionService _screenPositionService;
     private readonly ActiveWindowTracker _activeWindowTracker;
+    private readonly MemoryTrimService _memoryTrimService;
 
     private readonly DispatcherTimer _autoHideTimer;
     private readonly DispatcherTimer _relativeTimeTimer;
@@ -46,11 +47,13 @@ public partial class SidePanelWindow : Window
     internal SidePanelWindow(
         SidePanelViewModel viewModel,
         ScreenPositionService screenPositionService,
-        ActiveWindowTracker activeWindowTracker)
+        ActiveWindowTracker activeWindowTracker,
+        MemoryTrimService memoryTrimService)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _screenPositionService = screenPositionService ?? throw new ArgumentNullException(nameof(screenPositionService));
         _activeWindowTracker = activeWindowTracker ?? throw new ArgumentNullException(nameof(activeWindowTracker));
+        _memoryTrimService = memoryTrimService ?? throw new ArgumentNullException(nameof(memoryTrimService));
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -327,6 +330,9 @@ public partial class SidePanelWindow : Window
 
     private void PresentPanel(bool activate)
     {
+        _memoryTrimService.CancelScheduledTrim();
+        _viewModel.EnsureThumbnailsLoaded();
+
         bool wasHidden = !IsVisible;
         bool keepCustomPosition = _viewModel.IsPanelPinned && _hasCustomPosition;
 
@@ -623,6 +629,7 @@ public partial class SidePanelWindow : Window
         }
 
         _viewModel.MaskAllSensitiveItems();
+        _memoryTrimService.ScheduleTrim(delayMs: 1200);
     }
 
     private static bool HasAncestor<T>(DependencyObject element) where T : DependencyObject

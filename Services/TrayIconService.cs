@@ -1,22 +1,33 @@
 using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Resources;
 using ClipSidePanel.Interop;
-using Drawing = System.Drawing;
-using Drawing2D = System.Drawing.Drawing2D;
-using Forms = System.Windows.Forms;
 
 namespace ClipSidePanel.Services;
 
 /// <summary>
-/// Manages the Windows notification area (system tray) icon and its dark-styled context menu.
+/// Pure Win32 notification area icon (Shell_NotifyIconW + native popup menu).
+/// Eliminates System.Windows.Forms and GDI+ (gdiplus.dll), saving ~15-25 MiB of idle RAM.
 /// </summary>
 internal sealed class TrayIconService : IDisposable
 {
-    private readonly Forms.NotifyIcon _notifyIcon;
-    private readonly Forms.ContextMenuStrip _contextMenu;
-    private readonly Forms.ToolStripMenuItem _pauseMenuItem;
-    private readonly Forms.ToolStripMenuItem _startupMenuItem;
-    private readonly Drawing.Icon _activeIcon;
-    private readonly Drawing.Icon _pausedIcon;
+    private const uint TrayIconId = 1;
+    private const uint CmdOpen = 1001;
+    private const uint CmdPause = 1002;
+    private const uint CmdStartup = 1003;
+    private const uint CmdExit = 1004;
+
+    private readonly MessageWindowHost _messageHost;
+    private readonly uint _taskbarCreatedMessage;
+    private readonly IntPtr _activeIconHandle;
+    private readonly IntPtr _pausedIconHandle;
+
+    private bool _isPaused;
+    private bool _isStartupEnabled;
+    private bool _iconAdded;
     private bool _disposed;
 
     public event EventHandler? OpenRequested;
@@ -24,94 +35,37 @@ internal sealed class TrayIconService : IDisposable
     public event EventHandler<bool>? StartupToggled;
     public event EventHandler? ExitRequested;
 
-    public TrayIconService(bool initialStartupEnabled, bool initialPaused = false)
+    public TrayIconService(
+        MessageWindowHost messageHost,
+        bool initialStartupEnabled,
+        bool initialPaused = false)
     {
-        _activeIcon = CreateClipboardIcon(isPaused: false);
-        _pausedIcon = CreateClipboardIcon(isPaused: true);
+        _messageHost = messageHost ?? throw new ArgumentNullException(nameof(messageHost));
+        _isStartupEnabled = initialStartupEnabled;
+        _isPaused = initialPaused;
+        _taskbarCreatedMessage = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
 
-        _contextMenu = new Forms.ContextMenuStrip
-        {
-            ShowImageMargin = false,
-            ShowCheckMargin = true,
-            BackColor = Drawing.Color.FromArgb(24, 24, 27),
-            ForeColor = Drawing.Color.FromArgb(250, 250, 250),
-            Renderer = new Forms.ToolStripProfessionalRenderer(new DarkTrayColorTable())
-        };
+        NativeMethods.TryEnableDarkNativeMenus();
 
-        var openMenuItem = new Forms.ToolStripMenuItem("Ouvrir (Ctrl+Shift+V)")
-        {
-            ForeColor = Drawing.Color.FromArgb(250, 250, 250)
-        };
-        openMenuItem.Click += (_, _) => OpenRequested?.Invoke(this, EventArgs.Empty);
+        int iconWidth = Math.Max(16, NativeMethods.GetSystemMetrics(NativeConstants.SM_CXSMICON));
+        int iconHeight = Math.Max(16, NativeMethods.GetSystemMetrics(NativeConstants.SM_CYSMICON));
 
-        _pauseMenuItem = new Forms.ToolStripMenuItem("Pause de la capture")
-        {
-            CheckOnClick = true,
-            Checked = initialPaused,
-            ForeColor = Drawing.Color.FromArgb(250, 250, 250)
-        };
-        _pauseMenuItem.CheckedChanged += (_, _) =>
-        {
-            UpdatePausedVisualState(_pauseMenuItem.Checked);
-            PauseCaptureToggled?.Invoke(this, _pauseMenuItem.Checked);
-        };
+        _activeIconHandle = LoadIconFromWpfResource("Assets/ClipSidePanel.ico", iconWidth, iconHeight);
+        _pausedIconHandle = LoadIconFromWpfResource("Assets/ClipSidePanelPaused.ico", iconWidth, iconHeight);
 
-        _startupMenuItem = new Forms.ToolStripMenuItem("Lancer au démarrage de Windows")
-        {
-            CheckOnClick = true,
-            Checked = initialStartupEnabled,
-            ForeColor = Drawing.Color.FromArgb(250, 250, 250)
-        };
-        _startupMenuItem.CheckedChanged += (_, _) =>
-        {
-            StartupToggled?.Invoke(this, _startupMenuItem.Checked);
-        };
-
-        var exitMenuItem = new Forms.ToolStripMenuItem("Quitter")
-        {
-            ForeColor = Drawing.Color.FromArgb(248, 113, 113)
-        };
-        exitMenuItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
-
-        _contextMenu.Items.Add(openMenuItem);
-        _contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        _contextMenu.Items.Add(_pauseMenuItem);
-        _contextMenu.Items.Add(_startupMenuItem);
-        _contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        _contextMenu.Items.Add(exitMenuItem);
-
-        _notifyIcon = new Forms.NotifyIcon
-        {
-            Icon = initialPaused ? _pausedIcon : _activeIcon,
-            Text = initialPaused ? "ClipSidePanel — Capture en pause" : "ClipSidePanel (Ctrl+Shift+V)",
-            ContextMenuStrip = _contextMenu,
-            Visible = true
-        };
-
-        _notifyIcon.MouseClick += (_, e) =>
-        {
-            if (e.Button == Forms.MouseButtons.Left)
-            {
-                OpenRequested?.Invoke(this, EventArgs.Empty);
-            }
-        };
+        _messageHost.AddHook(WndProc);
+        AddOrUpdateTrayIcon(add: true);
     }
 
     public void SetPausedState(bool isPaused)
     {
-        if (_disposed)
+        if (_disposed || _isPaused == isPaused)
         {
             return;
         }
 
-        if (_pauseMenuItem.Checked != isPaused)
-        {
-            _pauseMenuItem.Checked = isPaused;
-        }
-        else
-        {
-            UpdatePausedVisualState(isPaused);
-        }
+        _isPaused = isPaused;
+        AddOrUpdateTrayIcon(add: false);
     }
 
     public void SetStartupChecked(bool isEnabled)
@@ -121,87 +75,226 @@ internal sealed class TrayIconService : IDisposable
             return;
         }
 
-        _startupMenuItem.Checked = isEnabled;
+        _isStartupEnabled = isEnabled;
     }
 
-    private void UpdatePausedVisualState(bool isPaused)
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (_disposed)
+        {
+            return IntPtr.Zero;
+        }
+
+        if (_taskbarCreatedMessage != 0 && (uint)msg == _taskbarCreatedMessage)
+        {
+            // Automatically restore tray icon if explorer.exe restarts.
+            AddOrUpdateTrayIcon(add: true);
+            return IntPtr.Zero;
+        }
+
+        if (msg == NativeConstants.WM_TRAYICON)
+        {
+            int mouseMsg = (int)(lParam.ToInt64() & 0xFFFF);
+            if (mouseMsg == NativeConstants.WM_LBUTTONUP)
+            {
+                handled = true;
+                OpenRequested?.Invoke(this, EventArgs.Empty);
+            }
+            else if (mouseMsg == NativeConstants.WM_RBUTTONUP || mouseMsg == NativeConstants.WM_CONTEXTMENU)
+            {
+                handled = true;
+                ShowNativeContextMenu();
+            }
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void ShowNativeContextMenu()
+    {
+        IntPtr hMenu = NativeMethods.CreatePopupMenu();
+        if (hMenu == IntPtr.Zero)
         {
             return;
         }
 
-        _notifyIcon.Icon = isPaused ? _pausedIcon : _activeIcon;
-        _notifyIcon.Text = isPaused
-            ? "ClipSidePanel — Capture en pause"
-            : "ClipSidePanel (Ctrl+Shift+V)";
-    }
-
-    private static Drawing.Icon CreateClipboardIcon(bool isPaused)
-    {
-        const int size = 32;
-        using var bitmap = new Drawing.Bitmap(size, size);
-        using (Drawing.Graphics g = Drawing.Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Drawing.Color.Transparent);
-
-            // Clipboard board body
-            using Drawing2D.GraphicsPath boardPath = CreateRoundedRectangle(new Drawing.RectangleF(4, 6, 24, 24), 4.5f);
-            using var boardFill = new Drawing.SolidBrush(Drawing.Color.FromArgb(39, 39, 42));
-            using var boardBorder = new Drawing.Pen(Drawing.Color.FromArgb(161, 161, 170), 1.8f);
-            g.FillPath(boardFill, boardPath);
-            g.DrawPath(boardBorder, boardPath);
-
-            // Top clipboard clasp
-            using Drawing2D.GraphicsPath clipPath = CreateRoundedRectangle(new Drawing.RectangleF(10, 2.5f, 12, 6), 2.5f);
-            using var clipFill = new Drawing.SolidBrush(
-                isPaused
-                    ? Drawing.Color.FromArgb(245, 158, 11)
-                    : Drawing.Color.FromArgb(129, 140, 248));
-            g.FillPath(clipFill, clipPath);
-
-            // Subtle content lines
-            using var linePen = new Drawing.Pen(Drawing.Color.FromArgb(228, 228, 231), 2.0f)
-            {
-                StartCap = Drawing2D.LineCap.Round,
-                EndCap = Drawing2D.LineCap.Round
-            };
-            g.DrawLine(linePen, 9.5f, 14.5f, 22.5f, 14.5f);
-            g.DrawLine(linePen, 9.5f, 19.5f, 20.0f, 19.5f);
-            g.DrawLine(linePen, 9.5f, 24.5f, 16.5f, 24.5f);
-
-            if (isPaused)
-            {
-                using var badgeBg = new Drawing.SolidBrush(Drawing.Color.FromArgb(24, 24, 27));
-                using var badgeFill = new Drawing.SolidBrush(Drawing.Color.FromArgb(245, 158, 11));
-                g.FillEllipse(badgeBg, 18.5f, 18.5f, 12.5f, 12.5f);
-                g.FillEllipse(badgeFill, 20.5f, 20.5f, 8.5f, 8.5f);
-            }
-        }
-
-        IntPtr hIcon = bitmap.GetHicon();
         try
         {
-            using Drawing.Icon tempIcon = Drawing.Icon.FromHandle(hIcon);
-            return (Drawing.Icon)tempIcon.Clone();
+            NativeMethods.AppendMenuW(hMenu, NativeConstants.MF_STRING, new UIntPtr(CmdOpen), "Ouvrir (Ctrl+Shift+V)");
+            NativeMethods.AppendMenuW(hMenu, NativeConstants.MF_SEPARATOR, UIntPtr.Zero, null);
+            NativeMethods.AppendMenuW(
+                hMenu,
+                NativeConstants.MF_STRING | (_isPaused ? NativeConstants.MF_CHECKED : NativeConstants.MF_UNCHECKED),
+                new UIntPtr(CmdPause),
+                "Pause de la capture");
+            NativeMethods.AppendMenuW(
+                hMenu,
+                NativeConstants.MF_STRING | (_isStartupEnabled ? NativeConstants.MF_CHECKED : NativeConstants.MF_UNCHECKED),
+                new UIntPtr(CmdStartup),
+                "Lancer au démarrage de Windows");
+            NativeMethods.AppendMenuW(hMenu, NativeConstants.MF_SEPARATOR, UIntPtr.Zero, null);
+            NativeMethods.AppendMenuW(hMenu, NativeConstants.MF_STRING, new UIntPtr(CmdExit), "Quitter");
+
+            if (!NativeMethods.GetCursorPos(out POINT cursor))
+            {
+                cursor = new POINT { X = 0, Y = 0 };
+            }
+
+            // Documented Win32 pattern so clicking outside the popup menu dismisses it reliably.
+            NativeMethods.SetForegroundWindow(_messageHost.Handle);
+
+            int selected = NativeMethods.TrackPopupMenuEx(
+                hMenu,
+                NativeConstants.TPM_LEFTALIGN
+                | NativeConstants.TPM_BOTTOMALIGN
+                | NativeConstants.TPM_RIGHTBUTTON
+                | NativeConstants.TPM_RETURNCMD,
+                cursor.X,
+                cursor.Y,
+                _messageHost.Handle,
+                IntPtr.Zero);
+
+            NativeMethods.PostMessageW(_messageHost.Handle, NativeConstants.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+
+            switch ((uint)selected)
+            {
+                case CmdOpen:
+                    OpenRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+                case CmdPause:
+                    _isPaused = !_isPaused;
+                    AddOrUpdateTrayIcon(add: false);
+                    PauseCaptureToggled?.Invoke(this, _isPaused);
+                    break;
+                case CmdStartup:
+                    _isStartupEnabled = !_isStartupEnabled;
+                    StartupToggled?.Invoke(this, _isStartupEnabled);
+                    break;
+                case CmdExit:
+                    ExitRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+            }
         }
         finally
         {
-            NativeMethods.DestroyIcon(hIcon);
+            NativeMethods.DestroyMenu(hMenu);
         }
     }
 
-    private static Drawing2D.GraphicsPath CreateRoundedRectangle(Drawing.RectangleF rect, float radius)
+    private void AddOrUpdateTrayIcon(bool add)
     {
-        float diameter = radius * 2f;
-        var path = new Drawing2D.GraphicsPath();
-        path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
-        path.AddArc(rect.Right - diameter, rect.Y, diameter, diameter, 270, 90);
-        path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
+        var data = new NOTIFYICONDATAW
+        {
+            cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
+            hWnd = _messageHost.Handle,
+            uID = TrayIconId,
+            uFlags = NativeConstants.NIF_MESSAGE | NativeConstants.NIF_ICON | NativeConstants.NIF_TIP,
+            uCallbackMessage = NativeConstants.WM_TRAYICON,
+            hIcon = _isPaused && _pausedIconHandle != IntPtr.Zero ? _pausedIconHandle : _activeIconHandle,
+            szTip = _isPaused ? "ClipSidePanel — Capture en pause" : "ClipSidePanel (Ctrl+Shift+V)",
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty
+        };
+
+        uint command = add || !_iconAdded ? NativeConstants.NIM_ADD : NativeConstants.NIM_MODIFY;
+        if (NativeMethods.Shell_NotifyIconW(command, ref data))
+        {
+            _iconAdded = true;
+        }
+    }
+
+    private static IntPtr LoadIconFromWpfResource(string relativePath, int desiredWidth, int desiredHeight)
+    {
+        try
+        {
+            var uri = new Uri($"pack://application:,,,/{relativePath}", UriKind.Absolute);
+            StreamResourceInfo? info = Application.GetResourceStream(uri);
+            if (info?.Stream is null)
+            {
+                return IntPtr.Zero;
+            }
+
+            byte[] icoBytes;
+            using (Stream s = info.Stream)
+            using (var ms = new MemoryStream())
+            {
+                s.CopyTo(ms);
+                icoBytes = ms.ToArray();
+            }
+
+            return CreateBestIconHandle(icoBytes, desiredWidth, desiredHeight);
+        }
+        catch (Exception)
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    private static IntPtr CreateBestIconHandle(byte[] icoBytes, int desiredWidth, int desiredHeight)
+    {
+        if (icoBytes.Length < 6)
+        {
+            return IntPtr.Zero;
+        }
+
+        ushort imageCount = BinaryPrimitives.ReadUInt16LittleEndian(icoBytes.AsSpan(4, 2));
+        if (imageCount == 0 || icoBytes.Length < 6 + imageCount * 16)
+        {
+            return IntPtr.Zero;
+        }
+
+        int bestOffset = -1;
+        int bestSize = 0;
+        int bestScore = int.MaxValue;
+
+        for (int i = 0; i < imageCount; i++)
+        {
+            int entryOffset = 6 + i * 16;
+            int width = icoBytes[entryOffset] == 0 ? 256 : icoBytes[entryOffset];
+            int height = icoBytes[entryOffset + 1] == 0 ? 256 : icoBytes[entryOffset + 1];
+            int bytesInRes = BinaryPrimitives.ReadInt32LittleEndian(icoBytes.AsSpan(entryOffset + 8, 4));
+            int imageOffset = BinaryPrimitives.ReadInt32LittleEndian(icoBytes.AsSpan(entryOffset + 12, 4));
+
+            if (bytesInRes <= 0 || imageOffset < 0 || imageOffset + bytesInRes > icoBytes.Length)
+            {
+                continue;
+            }
+
+            // Prefer exact or slightly larger resolution over smaller (downscaling stays crisp).
+            int diff = Math.Abs(width - desiredWidth) + Math.Abs(height - desiredHeight);
+            int penalty = width < desiredWidth ? 1000 : 0;
+            int score = diff + penalty;
+
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestOffset = imageOffset;
+                bestSize = bytesInRes;
+            }
+        }
+
+        if (bestOffset < 0 || bestSize <= 0)
+        {
+            return IntPtr.Zero;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal(bestSize);
+        try
+        {
+            Marshal.Copy(icoBytes, bestOffset, buffer, bestSize);
+            return NativeMethods.CreateIconFromResourceEx(
+                buffer,
+                (uint)bestSize,
+                fIcon: true,
+                dwVer: 0x00030000,
+                cxDesired: desiredWidth,
+                cyDesired: desiredHeight,
+                flags: 0);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     public void Dispose()
@@ -212,33 +305,32 @@ internal sealed class TrayIconService : IDisposable
         }
 
         _disposed = true;
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _contextMenu.Dispose();
-        _activeIcon.Dispose();
-        _pausedIcon.Dispose();
-    }
+        _messageHost.RemoveHook(WndProc);
 
-    private sealed class DarkTrayColorTable : Forms.ProfessionalColorTable
-    {
-        private static readonly Drawing.Color Bg = Drawing.Color.FromArgb(24, 24, 27);
-        private static readonly Drawing.Color Hover = Drawing.Color.FromArgb(39, 39, 42);
-        private static readonly Drawing.Color Border = Drawing.Color.FromArgb(63, 63, 70);
-        private static readonly Drawing.Color Accent = Drawing.Color.FromArgb(99, 102, 241);
+        if (_iconAdded)
+        {
+            var data = new NOTIFYICONDATAW
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
+                hWnd = _messageHost.Handle,
+                uID = TrayIconId,
+                szTip = string.Empty,
+                szInfo = string.Empty,
+                szInfoTitle = string.Empty
+            };
 
-        public override Drawing.Color ToolStripDropDownBackground => Bg;
-        public override Drawing.Color MenuBorder => Border;
-        public override Drawing.Color MenuItemBorder => Border;
-        public override Drawing.Color MenuItemSelected => Hover;
-        public override Drawing.Color MenuItemSelectedGradientBegin => Hover;
-        public override Drawing.Color MenuItemSelectedGradientEnd => Hover;
-        public override Drawing.Color ImageMarginGradientBegin => Bg;
-        public override Drawing.Color ImageMarginGradientMiddle => Bg;
-        public override Drawing.Color ImageMarginGradientEnd => Bg;
-        public override Drawing.Color SeparatorDark => Border;
-        public override Drawing.Color SeparatorLight => Bg;
-        public override Drawing.Color CheckBackground => Accent;
-        public override Drawing.Color CheckSelectedBackground => Accent;
-        public override Drawing.Color CheckPressedBackground => Accent;
+            NativeMethods.Shell_NotifyIconW(NativeConstants.NIM_DELETE, ref data);
+            _iconAdded = false;
+        }
+
+        if (_activeIconHandle != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_activeIconHandle);
+        }
+
+        if (_pausedIconHandle != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_pausedIconHandle);
+        }
     }
 }

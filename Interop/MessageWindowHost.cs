@@ -4,8 +4,8 @@ using System.Windows.Interop;
 namespace ClipSidePanel.Interop;
 
 /// <summary>
-/// Hosts a lightweight hidden Win32 message-only window (HWND_MESSAGE)
-/// used to receive WM_CLIPBOARDUPDATE and WM_HOTKEY independently of panel visibility.
+/// Hosts a lightweight invisible Win32 top-level tool window (0x0, never shown)
+/// used to receive WM_CLIPBOARDUPDATE, WM_HOTKEY, tray icon callbacks, and TaskbarCreated broadcasts.
 /// </summary>
 internal sealed class MessageWindowHost : IDisposable
 {
@@ -20,11 +20,11 @@ internal sealed class MessageWindowHost : IDisposable
         {
             Width = 0,
             Height = 0,
-            PositionX = 0,
-            PositionY = 0,
-            WindowStyle = 0,
-            ExtendedWindowStyle = 0,
-            ParentWindow = NativeConstants.HWND_MESSAGE
+            PositionX = -32000,
+            PositionY = -32000,
+            WindowStyle = 0, // No WS_VISIBLE -> completely hidden
+            ExtendedWindowStyle = (int)(NativeConstants.WS_EX_TOOLWINDOW | NativeConstants.WS_EX_NOACTIVATE),
+            ParentWindow = IntPtr.Zero
         };
 
         _hwndSource = new HwndSource(parameters);

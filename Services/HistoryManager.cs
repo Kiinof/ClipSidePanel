@@ -36,16 +36,36 @@ public sealed class HistoryManager
 
         foreach (ClipItem item in ordered)
         {
-            BitmapSource? thumb = item.ContentType == ClipContentType.Image
-                ? _storageService.LoadThumbnail(item.ImageFileName, item.ImageWidth)
-                : null;
-
-            Items.Add(new ClipItemViewModel(item, thumb));
+            // Keep thumbnails unloaded while the panel is hidden to minimize idle RAM.
+            Items.Add(new ClipItemViewModel(item, thumbnail: null));
         }
 
         if (EnforceUnpinnedLimit())
         {
             Persist();
+        }
+    }
+
+    public void EnsureThumbnailsLoaded()
+    {
+        for (int i = 0; i < Items.Count; i++)
+        {
+            ClipItemViewModel item = Items[i];
+            if (item.IsImage && item.Thumbnail is null)
+            {
+                item.Thumbnail = _storageService.LoadThumbnail(item.ImageFileName, item.ImageWidth);
+            }
+        }
+    }
+
+    public void UnloadAllThumbnails()
+    {
+        for (int i = 0; i < Items.Count; i++)
+        {
+            if (Items[i].Thumbnail is not null)
+            {
+                Items[i].Thumbnail = null;
+            }
         }
     }
 
@@ -102,12 +122,17 @@ public sealed class HistoryManager
         }
     }
 
-    public ClipItemViewModel AddOrPromoteImage(BitmapSource bitmap)
+    public ClipItemViewModel AddOrPromoteImage(BitmapSource bitmap, bool loadThumbnailNow = false)
     {
         string contentHash = ContentHashing.ComputeImageHash(bitmap);
         ClipItemViewModel? existing = FindByHash(contentHash);
         if (existing is not null)
         {
+            if (loadThumbnailNow && existing.Thumbnail is null)
+            {
+                existing.Thumbnail = _storageService.LoadThumbnail(existing.ImageFileName, existing.ImageWidth);
+            }
+
             PromoteExistingItem(existing);
             Persist();
             return existing;
@@ -117,7 +142,9 @@ public sealed class HistoryManager
         string fileName = $"{id}.png";
         _storageService.SaveImagePng(bitmap, fileName);
 
-        BitmapSource? thumbnail = _storageService.LoadThumbnail(fileName, bitmap.PixelWidth) ?? bitmap;
+        BitmapSource? thumbnail = loadThumbnailNow
+            ? _storageService.LoadThumbnail(fileName, bitmap.PixelWidth)
+            : null;
 
         var model = new ClipItem
         {

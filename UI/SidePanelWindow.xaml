@@ -11,7 +11,7 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         Topmost="True"
-        Width="368"
+        Width="366"
         Height="720"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -24,28 +24,27 @@
     <!-- Outer container clips the horizontal slide cleanly at the monitor's right edge -->
     <Grid ClipToBounds="True" Background="Transparent">
         <Grid x:Name="SlideContainer"
-              Margin="20,16,8,16"
+              Margin="10,8,4,8"
               MouseEnter="PanelRoot_MouseEnter"
               MouseLeave="PanelRoot_MouseLeave">
             <Grid.RenderTransform>
-                <TranslateTransform x:Name="SlideTransform" X="368" />
+                <TranslateTransform x:Name="SlideTransform" X="366" />
             </Grid.RenderTransform>
 
-            <!-- Main 340px Dark Side Panel -->
+            <!-- Lightweight zero-shader layered soft shadow (no offscreen DropShadowEffect render target) -->
             <Border x:Name="PanelRoot"
-                    Width="340"
-                    Background="{StaticResource PanelBackgroundBrush}"
-                    BorderBrush="{StaticResource BorderSubtleBrush}"
-                    BorderThickness="1"
-                    CornerRadius="12">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="22"
-                                      ShadowDepth="0"
-                                      Direction="180"
-                                      Opacity="0.55"
-                                      Color="#000000"
-                                      RenderingBias="Performance" />
-                </Border.Effect>
+                    CornerRadius="16"
+                    Padding="3"
+                    Background="#16000000">
+                <Border CornerRadius="14"
+                        Padding="3"
+                        Background="#28000000">
+                    <!-- Main 340px Dark Side Panel -->
+                    <Border Width="340"
+                            Background="{StaticResource PanelBackgroundBrush}"
+                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12">
 
                 <Grid>
                     <Grid.RowDefinitions>
@@ -555,6 +554,8 @@
                         </Grid>
                     </Border>
                 </Grid>
+            </Border>
+                </Border>
             </Border>
         </Grid>
     </Grid>

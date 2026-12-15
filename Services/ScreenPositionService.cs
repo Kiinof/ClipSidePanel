@@ -1,22 +1,21 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using ClipSidePanel.Interop;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace ClipSidePanel.Services;
 
 /// <summary>
 /// Computes PerMonitorV2 DPI-aware coordinates to dock the side panel on the right edge
-/// of whichever monitor currently contains the mouse cursor (Screen.FromPoint).
+/// of whichever monitor currently contains the mouse cursor using pure Win32 MonitorFromPoint + GetMonitorInfoW.
 /// </summary>
 internal sealed class ScreenPositionService
 {
     public const double PanelLogicalWidth = 340.0;
-    public const double LeftShadowMargin = 20.0;
-    public const double RightEdgeMargin = 8.0;
-    public const double VerticalShadowMargin = 16.0;
+    public const double LeftShadowMargin = 16.0;
+    public const double RightEdgeMargin = 10.0;
+    public const double VerticalShadowMargin = 14.0;
     public const double HeightScreenRatio = 0.70;
 
     public static double TotalLogicalWidth => PanelLogicalWidth + LeftShadowMargin + RightEdgeMargin;
@@ -28,18 +27,18 @@ internal sealed class ScreenPositionService
             cursorPos = new POINT { X = 0, Y = 0 };
         }
 
-        Forms.Screen screen = Forms.Screen.FromPoint(new Drawing.Point(cursorPos.X, cursorPos.Y));
-        Drawing.Rectangle workArea = screen.WorkingArea;
+        IntPtr hMonitor = NativeMethods.MonitorFromPoint(cursorPos, NativeConstants.MONITOR_DEFAULTTONEAREST);
+        RECT workArea = GetMonitorWorkArea(hMonitor);
+        GetMonitorScale(hMonitor, out double scaleX, out double scaleY);
 
-        GetMonitorScale(cursorPos, out double scaleX, out double scaleY);
-
+        int workHeight = Math.Max(1, workArea.Bottom - workArea.Top);
         int physicalWindowWidth = (int)Math.Round(TotalLogicalWidth * scaleX);
-        int desiredPanelPhysicalHeight = (int)Math.Round(workArea.Height * HeightScreenRatio);
+        int desiredPanelPhysicalHeight = (int)Math.Round(workHeight * HeightScreenRatio);
         int verticalMarginsPhysical = (int)Math.Round(VerticalShadowMargin * 2.0 * scaleY);
-        int physicalWindowHeight = Math.Min(workArea.Height, desiredPanelPhysicalHeight + verticalMarginsPhysical);
+        int physicalWindowHeight = Math.Min(workHeight, desiredPanelPhysicalHeight + verticalMarginsPhysical);
 
         int physicalX = workArea.Right - physicalWindowWidth;
-        int physicalY = workArea.Top + (workArea.Height - physicalWindowHeight) / 2;
+        int physicalY = workArea.Top + (workHeight - physicalWindowHeight) / 2;
 
         double logicalWidth = TotalLogicalWidth;
         double logicalHeight = physicalWindowHeight / scaleY;
@@ -79,12 +78,35 @@ internal sealed class ScreenPositionService
             NativeConstants.SWP_NOACTIVATE | NativeConstants.SWP_NOOWNERZORDER);
     }
 
-    private static void GetMonitorScale(POINT physicalPoint, out double scaleX, out double scaleY)
+    private static RECT GetMonitorWorkArea(IntPtr hMonitor)
+    {
+        if (hMonitor != IntPtr.Zero)
+        {
+            var info = new MONITORINFO
+            {
+                cbSize = (uint)Marshal.SizeOf<MONITORINFO>()
+            };
+
+            if (NativeMethods.GetMonitorInfoW(hMonitor, ref info))
+            {
+                return info.rcWork;
+            }
+        }
+
+        return new RECT
+        {
+            Left = 0,
+            Top = 0,
+            Right = (int)SystemParameters.PrimaryScreenWidth,
+            Bottom = (int)SystemParameters.PrimaryScreenHeight
+        };
+    }
+
+    private static void GetMonitorScale(IntPtr hMonitor, out double scaleX, out double scaleY)
     {
         scaleX = 1.0;
         scaleY = 1.0;
 
-        IntPtr hMonitor = NativeMethods.MonitorFromPoint(physicalPoint, NativeConstants.MONITOR_DEFAULTTONEAREST);
         if (hMonitor == IntPtr.Zero)
         {
             return;

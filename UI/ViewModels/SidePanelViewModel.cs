@@ -187,6 +187,16 @@ internal sealed class SidePanelViewModel : ObservableObject, IDisposable
         _historyManager.MaskAllSensitiveItems();
     }
 
+    public void EnsureThumbnailsLoaded()
+    {
+        _historyManager.EnsureThumbnailsLoaded();
+    }
+
+    public void UnloadAllThumbnails()
+    {
+        _historyManager.UnloadAllThumbnails();
+    }
+
     private bool FilterPredicate(object item)
     {
         return item is ClipItemViewModel vm && vm.MatchesSearch(_searchQuery);

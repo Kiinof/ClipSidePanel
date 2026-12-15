@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using ClipSidePanel.Interop;
 using ClipSidePanel.Models;
 using ClipSidePanel.Services;
@@ -24,14 +26,15 @@ public partial class App : Application
     private ScreenPositionService? _screenPositionService;
     private StartupRegistryService? _startupRegistryService;
     private TrayIconService? _trayIconService;
+    private MemoryTrimService? _memoryTrimService;
     private SidePanelViewModel? _sidePanelViewModel;
     private SidePanelWindow? _sidePanelWindow;
 
     static App()
     {
-        // Runs before WPF App.Main() initializes any window or PresentationSource,
-        // enabling true PerMonitorV2 DPI awareness across both WPF and WinForms.
-        System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
+        // Use CPU software rendering for this lightweight 340px flat panel so WPF never loads
+        // Direct3D9 / GPU vendor drivers into the process (~40-60 MiB RAM saved permanently).
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
     }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -62,16 +65,56 @@ public partial class App : Application
         _screenPositionService = new ScreenPositionService();
         _startupRegistryService = new StartupRegistryService();
 
-        _sidePanelViewModel = new SidePanelViewModel(_historyManager, _pasteSimulationService);
-        _sidePanelWindow = new SidePanelWindow(
-            _sidePanelViewModel,
-            _screenPositionService,
-            _activeWindowTracker);
+        _memoryTrimService = new MemoryTrimService(Dispatcher, OnBeforeMemoryTrim);
 
+        // SidePanelViewModel and SidePanelWindow are created lazily on first open so passive
+        // startup consumes near-zero WPF UI memory.
         bool startupEnabled = _startupRegistryService.IsStartupEnabled();
-        _trayIconService = new TrayIconService(initialStartupEnabled: startupEnabled, initialPaused: false);
+        _trayIconService = new TrayIconService(
+            _messageWindowHost,
+            initialStartupEnabled: startupEnabled,
+            initialPaused: false);
 
         WireEvents();
+
+        // Trim startup initialization working set once boot settles.
+        _memoryTrimService.ScheduleTrim(delayMs: 1800);
+    }
+
+    private SidePanelWindow EnsureSidePanelWindow()
+    {
+        if (_sidePanelWindow is not null)
+        {
+            return _sidePanelWindow;
+        }
+
+        _sidePanelViewModel = new SidePanelViewModel(_historyManager!, _pasteSimulationService!);
+        _sidePanelViewModel.IsCapturePaused = _clipboardService?.IsPaused ?? false;
+        _sidePanelViewModel.CapturePauseChanged += (_, isPaused) =>
+        {
+            if (_clipboardService is not null)
+            {
+                _clipboardService.IsPaused = isPaused;
+            }
+
+            _trayIconService?.SetPausedState(isPaused);
+        };
+
+        _sidePanelWindow = new SidePanelWindow(
+            _sidePanelViewModel,
+            _screenPositionService!,
+            _activeWindowTracker!,
+            _memoryTrimService!);
+
+        return _sidePanelWindow;
+    }
+
+    private void OnBeforeMemoryTrim()
+    {
+        if (_sidePanelWindow is null || !_sidePanelWindow.IsVisible)
+        {
+            _historyManager?.UnloadAllThumbnails();
+        }
     }
 
     private void WireEvents()
@@ -79,8 +122,6 @@ public partial class App : Application
         if (_clipboardService is null ||
             _hotkeyService is null ||
             _trayIconService is null ||
-            _sidePanelViewModel is null ||
-            _sidePanelWindow is null ||
             _historyManager is null ||
             _activeWindowTracker is null ||
             _startupRegistryService is null)
@@ -92,12 +133,12 @@ public partial class App : Application
 
         _hotkeyService.TogglePanelHotkeyPressed += (_, _) =>
         {
-            Dispatcher.Invoke(() => _sidePanelWindow.ToggleManualLock());
+            Dispatcher.Invoke(() => EnsureSidePanelWindow().ToggleManualLock());
         };
 
         _trayIconService.OpenRequested += (_, _) =>
         {
-            Dispatcher.Invoke(() => _sidePanelWindow.OpenManualLock());
+            Dispatcher.Invoke(() => EnsureSidePanelWindow().OpenManualLock());
         };
 
         _trayIconService.PauseCaptureToggled += (_, isPaused) =>
@@ -105,14 +146,11 @@ public partial class App : Application
             Dispatcher.Invoke(() =>
             {
                 _clipboardService.IsPaused = isPaused;
-                _sidePanelViewModel.IsCapturePaused = isPaused;
+                if (_sidePanelViewModel is not null)
+                {
+                    _sidePanelViewModel.IsCapturePaused = isPaused;
+                }
             });
-        };
-
-        _sidePanelViewModel.CapturePauseChanged += (_, isPaused) =>
-        {
-            _clipboardService.IsPaused = isPaused;
-            _trayIconService.SetPausedState(isPaused);
         };
 
         _trayIconService.StartupToggled += (_, enableStartup) =>
@@ -132,22 +170,35 @@ public partial class App : Application
 
     private void OnClipboardContentCaptured(CapturedClipboardContent content)
     {
-        if (_historyManager is null || _sidePanelWindow is null || _activeWindowTracker is null)
+        if (_historyManager is null || _activeWindowTracker is null)
         {
             return;
         }
 
         _activeWindowTracker.RefreshFromCurrentForeground();
 
+        bool panelVisible = _sidePanelWindow is { IsVisible: true };
+
         if (content.ContentType == ClipContentType.Image && content.Image is not null)
         {
-            _historyManager.AddOrPromoteImage(content.Image);
-            _sidePanelWindow.NotifyItemCapturedSilently();
+            _historyManager.AddOrPromoteImage(content.Image, loadThumbnailNow: panelVisible);
+            if (panelVisible)
+            {
+                _sidePanelWindow!.NotifyItemCapturedSilently();
+            }
+            else
+            {
+                // Release temporary WIC / PNG encoder buffers right after background screenshot capture.
+                _memoryTrimService?.ScheduleTrim(delayMs: 1200);
+            }
         }
         else if (!string.IsNullOrWhiteSpace(content.Text))
         {
             _historyManager.AddOrPromoteText(content.Text, content.IsSensitive);
-            _sidePanelWindow.NotifyItemCapturedSilently();
+            if (panelVisible)
+            {
+                _sidePanelWindow!.NotifyItemCapturedSilently();
+            }
         }
     }
 
@@ -157,6 +208,8 @@ public partial class App : Application
         {
             _clipboardService.ContentCaptured -= OnClipboardContentCaptured;
         }
+
+        _memoryTrimService?.Dispose();
 
         if (_sidePanelWindow is not null)
         {

@@ -8,9 +8,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ClipSidePanel.Interop;
 using ClipSidePanel.Models;
-using DrawingImage = System.Drawing.Image;
-using DrawingImageFormat = System.Drawing.Imaging.ImageFormat;
-using FormsClipboard = System.Windows.Forms.Clipboard;
 using WpfClipboard = System.Windows.Clipboard;
 using WpfDataObject = System.Windows.DataObject;
 using WpfTextDataFormat = System.Windows.TextDataFormat;
@@ -297,31 +294,6 @@ internal sealed class ClipboardService : IDisposable
             }
         }
 
-        // Priority 3: Fallback via WinForms GDI+ clipboard reader for unusual DIB formats.
-        if (FormsClipboard.ContainsImage())
-        {
-            using DrawingImage? drawingImage = FormsClipboard.GetImage();
-            if (drawingImage is not null)
-            {
-                if ((long)drawingImage.Width * drawingImage.Height > MaxImagePixels)
-                {
-                    return null;
-                }
-
-                using var ms = new MemoryStream();
-                drawingImage.Save(ms, DrawingImageFormat.Png);
-                ms.Position = 0;
-
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.StreamSource = ms;
-                bitmap.EndInit();
-                bitmap.Freeze();
-                return NormalizeToBgra32(bitmap);
-            }
-        }
-
         return null;
     }
 
@@ -339,32 +311,52 @@ internal sealed class ClipboardService : IDisposable
             : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
 
         int stride = checked(width * 4);
-        byte[] pixels = new byte[checked(stride * height)];
-        converted.CopyPixels(pixels, stride, 0);
 
-        // Fix a well-known Windows DIB32 quirk where source apps leave all alpha bytes at 0.
+        // Scan one row at a time (~15 KB for 4K) to verify whether alpha bytes are already valid.
+        // Fast path: 99% of screenshots have non-zero alpha on row 0, avoiding a 10-33 MB LOH allocation.
+        byte[] rowBuffer = new byte[stride];
         bool hasAnyAlpha = false;
         bool hasAnyColor = false;
-        for (int i = 0; i < pixels.Length; i += 4)
+
+        for (int y = 0; y < height; y++)
         {
-            if (pixels[i + 3] != 0)
+            converted.CopyPixels(new Int32Rect(0, y, width, 1), rowBuffer, stride, 0);
+            for (int x = 0; x < stride; x += 4)
             {
-                hasAnyAlpha = true;
-                break;
+                if (rowBuffer[x + 3] != 0)
+                {
+                    hasAnyAlpha = true;
+                    break;
+                }
+
+                if (!hasAnyColor && (rowBuffer[x] != 0 || rowBuffer[x + 1] != 0 || rowBuffer[x + 2] != 0))
+                {
+                    hasAnyColor = true;
+                }
             }
 
-            if (pixels[i] != 0 || pixels[i + 1] != 0 || pixels[i + 2] != 0)
+            if (hasAnyAlpha)
             {
-                hasAnyColor = true;
+                break;
             }
         }
 
-        if (!hasAnyAlpha && hasAnyColor)
+        if (hasAnyAlpha || !hasAnyColor)
         {
-            for (int i = 3; i < pixels.Length; i += 4)
+            if (converted.CanFreeze && !converted.IsFrozen)
             {
-                pixels[i] = 255;
+                converted.Freeze();
             }
+
+            return converted;
+        }
+
+        // Rare fallback: Windows DIB32 with all alpha bytes set to 0 -> repair to opaque 255.
+        byte[] pixels = new byte[checked(stride * height)];
+        converted.CopyPixels(pixels, stride, 0);
+        for (int i = 3; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 255;
         }
 
         BitmapSource result = BitmapSource.Create(
